@@ -1,0 +1,33 @@
+  method MTD_LEIA_TEXTO_MENSAGEM.
+
+
+    DATA:
+      lv_msgid TYPE sy-msgid,
+      lv_msgnr TYPE msgnr,
+      lv_msgv1 TYPE sy-msgv1,
+      lv_msgv2 TYPE sy-msgv2,
+      lv_msgv3 TYPE sy-msgv3,
+      lv_msgv4 TYPE sy-msgv4.
+
+    CLEAR: lv_msgid, lv_msgnr, lv_msgv1, lv_msgv2, lv_msgv3, lv_msgv4.
+    lv_msgid = i_msgid.
+    lv_msgnr = i_msgnr.
+    lv_msgv1 = i_msgv1.
+    lv_msgv2 = i_msgv2.
+    lv_msgv3 = i_msgv3.
+    lv_msgv4 = i_msgv4.
+
+    ##WRITE_OK
+    sy-langu = 'P'.
+
+    CALL FUNCTION 'MESSAGE_TEXT_BUILD'
+      EXPORTING
+        msgid               = lv_msgid
+        msgnr               = lv_msgnr
+        msgv1               = lv_msgv1
+        msgv2               = lv_msgv2
+        msgv3               = lv_msgv3
+        msgv4               = lv_msgv4
+      IMPORTING
+        message_text_output = e_message.
+  endmethod.

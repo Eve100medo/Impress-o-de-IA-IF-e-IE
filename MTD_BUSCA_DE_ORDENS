@@ -1,0 +1,312 @@
+  METHOD mtd_busca_de_ordens.
+*"----------------------------------------------------------------------
+*"*"Interface local:
+*"  EXPORTING
+*"     REFERENCE(E_SUBRC) TYPE  SY-SUBRC
+*"     REFERENCE(e_message) TYPE  CHAR255
+*"     REFERENCE(e_pps003) TYPE  /ACHE/PPT003
+*"  CHANGING
+*"     REFERENCE(c_tabela) TYPE  /ACHE/PPS002
+*"----------------------------------------------------------------------
+
+    CLEAR: e_subrc, e_message.
+    DATA:
+      lv_msgv1  TYPE sy-msgv1,
+      lv_msgv2  TYPE sy-msgv2,
+      ##NEEDED
+      lv_doknr1	TYPE char25,
+      ##NEEDED
+      lv_dokvr1	TYPE char2,
+      ##NEEDED
+      lv_stabk1	TYPE char2,
+      lv_dokar1	TYPE char3,
+      ##NEEDED
+      lv_doktl1	TYPE char3,
+      ##NEEDED
+      lv_doknr2	TYPE char25,
+      ##NEEDED
+      lv_dokvr2	TYPE char2,
+      ##NEEDED
+      lv_stabk2	TYPE char2,
+      lv_dokar2	TYPE char3,
+      ##NEEDED
+      lv_doktl2	TYPE char3,
+      lv_gltrs  TYPE sy-datum,
+      lt_stpox1 TYPE roij_stpox_t,
+      lt_stpox2 TYPE roij_stpox_t,
+      ls_pps003 TYPE /ache/pps003.
+
+    e_subrc = '4'.
+* 1.1 Buscar Ordem
+    SELECT SINGLE batch FROM i_manufacturingorder
+      WHERE manufacturingorder =  @c_tabela-numordem
+      INTO @DATA(lv_batch).
+
+    IF sy-subrc <> 0.
+
+      lv_msgv1 = c_tabela-numordem.
+
+      CALL METHOD me->mtd_busca_texto_mensagem
+        EXPORTING
+          i_msgid   = '/ACHE/PP_OP'
+          i_msgnr   = '018'
+          i_msgv1   = lv_msgv1
+          i_msgv2   = space
+          i_msgv3   = space
+          i_msgv4   = space
+        IMPORTING
+          e_message = e_message.
+
+      EXIT.
+    ENDIF.
+
+* 1.2 Buscar Ordem e Lote
+    SELECT SINGLE batch FROM i_manufacturingorder
+      WHERE manufacturingorder = @c_tabela-numordem
+        AND batch = @lv_batch
+      INTO @DATA(lv_batch_m).
+
+    IF sy-subrc <> 0.
+
+      lv_msgv1 = c_tabela-numordem.
+      IF lv_batch_m <> lv_batch.
+        lv_msgv2 = lv_batch.
+      ENDIF.
+      CALL METHOD me->mtd_busca_texto_mensagem
+        EXPORTING
+          i_msgid   = '/ACHE/PP_OP'
+          i_msgnr   = '019'
+          i_msgv1   = lv_msgv1
+          i_msgv2   = lv_msgv2
+          i_msgv3   = space
+          i_msgv4   = space
+        IMPORTING
+          e_message = e_message.
+      EXIT.
+    ENDIF.
+
+* 1.3 Verificar Lote
+    ##WARN_OK
+    SELECT SINGLE batch FROM i_batch
+      WHERE batch = @lv_batch
+        AND batchismarkedfordeletion = ' '
+      INTO @DATA(lv_lote).
+
+    IF sy-subrc <> 0.
+
+      lv_msgv1 = c_tabela-numordem.
+
+      IF lv_lote <> lv_batch.
+        lv_msgv2 = lv_batch.
+      ENDIF.
+
+      CALL METHOD me->mtd_busca_texto_mensagem
+        EXPORTING
+          i_msgid   = '/ACHE/PP_OP'
+          i_msgnr   = '019'
+          i_msgv1   = lv_msgv1
+          i_msgv2   = lv_msgv2
+          i_msgv3   = space
+          i_msgv4   = space
+        IMPORTING
+          e_message = e_message.
+      EXIT.
+    ELSE.
+
+      ##WARN_OK
+* 1.4 Buscar Ordem com o Lote
+      SELECT SINGLE manufacturingorder
+      FROM i_manufacturingorder
+        WHERE batch = @lv_batch
+        INTO @DATA(lv_order_from_batch).
+
+      IF sy-subrc <> 0.
+
+        IF lv_order_from_batch <> lv_batch.
+
+          CALL METHOD me->mtd_busca_texto_mensagem
+            EXPORTING
+              i_msgid   = '/ACHE/PP_OP'
+              i_msgnr   = '021'
+              i_msgv1   = space
+              i_msgv2   = space
+              i_msgv3   = space
+              i_msgv4   = space
+            IMPORTING
+              e_message = e_message.
+          EXIT.
+
+        ENDIF.
+
+      ELSE.
+
+        " Verificar o Status da Ordem
+        SELECT SINGLE orderisreleased
+          INTO @DATA(lv_order_status)
+          FROM i_mfgorderwithstatus
+          WHERE manufacturingorder = @c_tabela-numordem.
+
+        IF sy-subrc <> 0 OR lv_order_status <> 'X'.
+
+          CALL METHOD me->mtd_busca_texto_mensagem
+            EXPORTING
+              i_msgid   = '/ACHE/PP_OP'
+              i_msgnr   = '005'
+              i_msgv1   = space
+              i_msgv2   = space
+              i_msgv3   = space
+              i_msgv4   = space
+            IMPORTING
+              e_message = e_message.
+*          EXIT.
+        ELSE.
+
+          CALL METHOD me->mtd_leia_texto_mensagem
+            EXPORTING
+              i_msgid   = '/ACHE/PP_OP'
+              i_msgnr   = '021'
+              i_msgv1   = space
+              i_msgv2   = space
+              i_msgv3   = space
+              i_msgv4   = space
+            IMPORTING
+              e_message = e_message.
+
+*          EXIT.
+
+        ENDIF.
+
+      ENDIF.
+    ENDIF.
+
+*2. Filtro de Status da Ordem
+* Verificar o Status da Ordem
+    SELECT SINGLE  orderisreleased FROM i_mfgorderwithstatus
+      WHERE manufacturingorder = @c_tabela-numordem
+      INTO @DATA(lv_order_released).
+
+    IF lv_order_released <> 'X'.
+      lv_msgv1 = c_tabela-numordem.
+
+      CALL METHOD me->mtd_leia_texto_mensagem
+        EXPORTING
+          i_msgid   = '/ACHE/PP_OP'
+          i_msgnr   = '020'
+          i_msgv1   = lv_msgv1
+          i_msgv2   = space
+          i_msgv3   = space
+          i_msgv4   = space
+        IMPORTING
+          e_message = e_message.
+*      EXIT.
+    ENDIF.
+*3. Seleção de Campos
+* Selecionar os campos necessários da CDS I_MFGORDERWITHSTATUS
+    SELECT material, productionplant, mfgorderscheduledenddate, reservation,
+           billofmaterialcategory, billofmaterial, billofmaterialvariantusage,
+           billofmaterialversion, bomexplosiondate
+      FROM i_mfgorderwithstatus
+      WHERE manufacturingorder = @c_tabela-numordem
+      INTO TABLE @DATA(lt_result_mfgorderstatus).
+    IF sy-subrc = 0.
+*4. Explosão da BOM da OP
+* Buscar dados da BOM da OP
+      SELECT reservationitem, material, plant, manufacturingorderoperation,
+             matlcompismarkedfordeletion, baseunit, requiredquantity,
+             matlcomprequirementdate, bomexplosiondateid
+        FROM i_mfgorderoperationcomponent
+        FOR ALL ENTRIES IN @lt_result_mfgorderstatus
+        WHERE reservation     = @c_tabela-numordem
+          AND material        = @lt_result_mfgorderstatus-material
+        INTO TABLE @DATA(lt_result_bom_op).
+
+      IF sy-subrc = 0.
+*5. Explosão da BOM8
+* Executar a função CS_BOM_EXPL_MAT_V2 para explosão da BOM
+        READ TABLE lt_result_bom_op ASSIGNING FIELD-SYMBOL(<fs_result_bom_op>) INDEX 1.
+        IF sy-subrc = 0.
+          lv_gltrs = <fs_result_bom_op>-bomexplosiondateid.
+        ENDIF.
+      ENDIF.
+    ENDIF.
+
+    CALL METHOD me->mtd_busca_lista_tecnica
+      EXPORTING
+        i_capid = 'PI01'
+        i_gltrs = lv_gltrs
+        i_matnr = c_tabela-material
+        i_stlal = c_tabela-alternativa
+        i_werks = c_tabela-centroprod
+      IMPORTING
+        e_stpox = lt_stpox1.
+
+    LOOP AT lt_stpox1 ASSIGNING FIELD-SYMBOL(<fs_stpox1>) WHERE menge > 0.
+      CLEAR ls_pps003.
+      MOVE-CORRESPONDING <fs_stpox1> TO ls_pps003.
+      APPEND ls_pps003 TO e_pps003.
+    ENDLOOP.
+
+    DELETE lt_stpox1 WHERE postp <> 'D' AND objty <> '3'.
+    READ TABLE lt_stpox1 ASSIGNING FIELD-SYMBOL(<lt_stpox1>) INDEX 1.
+    IF sy-subrc = 0.
+      lv_doknr1 = <lt_stpox1>-doknr.
+      lv_dokvr1 = <lt_stpox1>-dokvr.
+      lv_stabk1 = <lt_stpox1>-stabk.
+      lv_dokar1 = <lt_stpox1>-dokar.
+      lv_doktl1 = <lt_stpox1>-doktl..
+    ENDIF.
+
+    lv_gltrs = sy-datum.
+
+    CALL METHOD me->mtd_busca_lista_tecnica
+      EXPORTING
+        i_capid = 'PI01'
+        i_gltrs = lv_gltrs
+        i_matnr = c_tabela-material
+        i_stlal = c_tabela-alternativa
+        i_werks = c_tabela-centroprod
+      IMPORTING
+        e_stpox = lt_stpox2.
+
+    LOOP AT lt_stpox2 ASSIGNING FIELD-SYMBOL(<fs_stpox2>) WHERE menge > 0.
+      CLEAR ls_pps003.
+      MOVE-CORRESPONDING <fs_stpox2> TO ls_pps003.
+      APPEND ls_pps003 TO e_pps003.
+    ENDLOOP.
+
+    DELETE lt_stpox2 WHERE postp <> 'D' AND objty <> '3'.
+    READ TABLE lt_stpox2 ASSIGNING FIELD-SYMBOL(<lt_stpox2>) INDEX 1.
+    IF sy-subrc = 0.
+
+*      lv_doknr2  = <lt_stpox1>-doknr.
+*      lv_dokvr2  = <lt_stpox1>-dokvr.
+*      lv_stabk2  = <lt_stpox1>-stabk.
+*      lv_dokar2  = <lt_stpox1>-dokar.
+*      lv_doktl2  = <lt_stpox1>-doktl..
+
+      lv_doknr2 = <lt_stpox2>-doknr.
+      lv_dokvr2 = <lt_stpox2>-dokvr.
+      lv_stabk2 = <lt_stpox2>-stabk.
+      lv_dokar2 = <lt_stpox2>-dokar.
+      lv_doktl2 = <lt_stpox2>-doktl.
+    ENDIF.
+
+* Caso não encontre POSTP = 'D' e OBJTY = '3', emitir mensagem
+    IF lv_dokar2 IS INITIAL OR lv_dokar1 IS INITIAL.
+
+      CALL METHOD me->mtd_leia_texto_mensagem
+        EXPORTING
+          i_msgid   = '/ACHE/PP_OP'
+          i_msgnr   = '027'
+          i_msgv1   = lv_msgv1
+          i_msgv2   = space
+          i_msgv3   = space
+          i_msgv4   = space
+        IMPORTING
+          e_message = e_message.
+*      EXIT.
+    ENDIF.
+
+    e_subrc = '0'.
+
+  ENDMETHOD.

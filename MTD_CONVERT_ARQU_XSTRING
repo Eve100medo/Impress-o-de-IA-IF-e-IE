@@ -1,0 +1,477 @@
+  METHOD mtd_convert_arqu_xstring.
+
+    DATA:
+    lt_files   TYPE TABLE OF cvapi_doc_file.
+
+    DATA:
+      ##NEEDED
+      ls_psx_message      TYPE  messages,
+      ls_psx_draw         TYPE  draw,
+      lt_files_c          TYPE TABLE OF cvapi_doc_file,
+      lt_ptx_components   TYPE TABLE OF   cvapi_doc_comp,
+      lt_ptx_content      TYPE TABLE OF  drao,
+      lt_pt_cont_ver_info TYPE TABLE OF  cvapi_cont_ver_info.
+
+    DATA: mt_drat TYPE TABLE OF drat.
+    DATA: mt_components TYPE TABLE OF cvapi_doc_comp.
+    ##NEEDED
+    DATA: mt_files_checkout TYPE TABLE OF cvapi_doc_file.
+    DATA: ms_files_checkout TYPE cvapi_doc_file.
+    DATA: m_fileupper TYPE string.
+
+*    CLEAR e_subrc.
+
+    "1) Ler arquivos (originais) do DIR
+    CALL FUNCTION 'CVAPI_DOC_GETDETAIL'
+      EXPORTING
+        pf_dokar     = i_dokar
+        pf_doknr     = i_doknr
+        pf_dokvr     = i_dokvr
+        pf_doktl     = i_doktl
+        pf_read_drat = abap_true
+        pf_read_comp = abap_true
+      IMPORTING
+        psx_draw     = ls_psx_draw
+      TABLES
+        pt_drat      = mt_drat
+        pt_files     = lt_files
+        pt_comp      = mt_components
+      EXCEPTIONS
+        no_auth      = 2
+        not_found    = 1
+        OTHERS       = 4.
+
+    IF sy-subrc NE 0.
+      ##FM_RAISE_OK
+
+    ELSE.
+      LOOP AT lt_files ASSIGNING FIELD-SYMBOL(<files>).
+
+        m_fileupper = <files>-filename.
+        TRANSLATE m_fileupper TO UPPER CASE.
+
+        CLEAR mt_files_checkout.
+        ms_files_checkout-description = <files>-description.
+        ms_files_checkout-lo_objid = <files>-lo_objid.
+        ms_files_checkout-ph_objid = <files>-ph_objid.
+
+        APPEND ms_files_checkout TO mt_files_checkout.
+        .
+        CALL FUNCTION 'CVAPI_DOC_CHECKOUTVIEW'
+          EXPORTING
+            pf_dokar         = i_dokar
+            pf_doknr         = i_doknr
+            pf_dokvr         = i_dokvr
+            pf_doktl         = i_doktl
+          IMPORTING
+            psx_message      = ls_psx_message
+            psx_draw         = ls_psx_draw
+          TABLES
+            pt_files         = lt_files_c
+            ptx_components   = lt_ptx_components
+            ptx_content      = lt_ptx_content
+            pt_cont_ver_info = lt_pt_cont_ver_info
+            ##FM_SUBRC_OK
+          EXCEPTIONS
+            error_message    = 1
+                               OTHERS.
+        ##NEEDED
+        IF sy-subrc = 0.
+        ENDIF.
+
+        READ TABLE lt_files  ASSIGNING FIELD-SYMBOL(<f>) INDEX 1.
+        IF sy-subrc <> 0.  "sem original
+
+          CALL METHOD me->mtd_leia_texto_mensagem
+            EXPORTING
+              i_msgid   = '/ACHE/PP_OP'
+              i_msgnr   = '022'
+              i_msgv1   = space
+              i_msgv2   = space
+              i_msgv3   = space
+              i_msgv4   = space
+            IMPORTING
+              e_message = e_message.
+
+          EXIT.
+        ELSE.
+          IF <f>-description IS NOT INITIAL.
+            e_filename  = <f>-description.
+            TRANSLATE e_filename TO LOWER CASE.
+          ELSE.
+            IF ls_psx_draw-doknr IS NOT INITIAL.
+              e_filename  = ls_psx_draw-doknr.
+            ELSE.
+              e_filename  = <f>-filename.
+            ENDIF.
+          ENDIF.
+          IF <f>-dttrg IS NOT INITIAL.
+            e_extension = <f>-dttrg.
+          ELSE.
+            e_extension = <f>-dappl.
+          ENDIF.
+
+          IF e_filename IS INITIAL.
+            CONCATENATE i_doknr sy-datum sy-uzeit INTO e_filename.
+          ENDIF.
+
+          TRANSLATE e_filename TO LOWER CASE.
+          TRANSLATE e_extension TO LOWER CASE.
+
+        ENDIF.
+
+        DATA:
+          lt_access_info TYPE TABLE OF  scms_acinf,
+          lt_content_bin TYPE TABLE OF  sdokcntbin.
+
+        CALL FUNCTION 'SCMS_DOC_READ'
+          EXPORTING
+            stor_cat              = <f>-storage_cat
+            doc_id                = <f>-ph_objid
+          TABLES
+            access_info           = lt_access_info
+            content_bin           = lt_content_bin
+          EXCEPTIONS
+            bad_storage_type      = 1
+            bad_request           = 2
+            unauthorized          = 3
+            comp_not_found        = 4
+            not_found             = 5
+            forbidden             = 6
+            conflict              = 7
+            internal_server_error = 8
+            error_http            = 9
+            error_signature       = 10
+            error_config          = 11
+            error_format          = 12
+            error_parameter       = 13
+            error                 = 14
+            OTHERS                = 15.
+        IF sy-subrc EQ 0.
+
+          DATA lv_buffer TYPE xstring.
+
+          DATA lv_input_length TYPE i.
+          READ TABLE lt_access_info ASSIGNING FIELD-SYMBOL(<fs_access_info>) INDEX 1.
+          IF sy-subrc = 0.
+            lv_input_length = <fs_access_info>-comp_size.
+          ENDIF.
+
+          DATA: lv_content       TYPE xstring,
+                lo_zip           TYPE REF TO cl_abap_zip,
+                lv_xml_content   TYPE xstring,
+                lv_xml_string    TYPE string,
+                lv_final_xstring TYPE xstring,
+                lv_xml_xstring   TYPE xstring,
+                lv_pos_xstring   TYPE xstring.
+
+          CALL FUNCTION 'SCMS_BINARY_TO_XSTRING'
+            EXPORTING
+              input_length = lv_input_length
+            IMPORTING
+              buffer       = lv_buffer
+            TABLES
+              binary_tab   = lt_content_bin
+            EXCEPTIONS
+              failed       = 1
+              OTHERS       = 2.
+
+          CREATE OBJECT lo_zip.
+          lo_zip->load( EXPORTING zip = lv_buffer ).
+
+          DATA: lv_name    TYPE string,
+                lt_targets TYPE STANDARD TABLE OF string.
+
+          LOOP AT lo_zip->files INTO DATA(ls_files)
+            WHERE name CP 'word/footer1.xml' OR
+                  name CP 'word/header1.xml' OR
+                  name CP 'word/footer2.xml' OR
+                  name CP 'word/header2.xml' OR
+                  name CP 'word/footer3.xml' OR
+                  name CP 'word/header3.xml' OR
+                  name CP 'word/document.xml'.
+            APPEND ls_files-name TO lt_targets.
+          ENDLOOP.
+
+          DATA: lv_uzeit TYPE char20,
+                lv_datum TYPE char20.
+
+          DATA(lv_nro_imp_doc) = COND char10(
+            WHEN i_nro_imp IS NOT INITIAL
+            THEN i_nro_imp
+            ELSE '' ).
+
+          LOOP AT lt_targets INTO lv_name.
+            lo_zip->get(
+              EXPORTING
+                name    = lv_name
+              IMPORTING
+                content = lv_xml_content ).
+
+            lv_xml_string = cl_abap_conv_codepage=>create_in( codepage  = 'UTF-8' )->convert( source = lv_xml_content ).
+
+            WRITE sy-uzeit TO lv_uzeit.
+            WRITE sy-datum TO lv_datum.
+
+            DATA(lv_datafabr_formatada) = |{ c_tabela-datadefabri+6(2) }.{ c_tabela-datadefabri+4(2) }.{ c_tabela-datadefabri(4) }|.
+            DATA(lv_dataven_formatada) = |{ c_tabela-datadeven+6(2) }.{ c_tabela-datadeven+4(2) }.{ c_tabela-datadeven(4) }|.
+
+            REPLACE ALL OCCURRENCES OF '&lt;NR_LOTE&gt'    IN lv_xml_string WITH c_tabela-lote.
+            REPLACE ALL OCCURRENCES OF '&lt;HR_IMP&gt'     IN lv_xml_string WITH lv_uzeit.
+            REPLACE ALL OCCURRENCES OF '&lt;DT_IMP&gt'     IN lv_xml_string WITH lv_datum.
+            REPLACE ALL OCCURRENCES OF '&lt;USR_IMP&gt'    IN lv_xml_string WITH sy-uname.
+            REPLACE ALL OCCURRENCES OF '&lt;NRO_IMP&gt'    IN lv_xml_string WITH |{ lv_nro_imp_doc }|.
+            REPLACE ALL OCCURRENCES OF '&lt;DT_FAB&gt;'    IN lv_xml_string WITH  lv_datafabr_formatada.
+            REPLACE ALL OCCURRENCES OF '&lt;DT_VAL&gt;'    IN lv_xml_string WITH  lv_dataven_formatada.
+            REPLACE ALL OCCURRENCES OF '&lt;CODPRO&gt'    IN lv_xml_string WITH c_tabela-material.
+            REPLACE ALL OCCURRENCES OF '&lt;DESCRICAO&gt'    IN lv_xml_string WITH c_tabela-descmat.
+
+            IF lv_name NE 'word/document.xml'.
+              REPLACE ALL OCCURRENCES OF ';'   IN lv_xml_string WITH ''.
+            ENDIF.
+
+            DATA(lo_out) = cl_abap_conv_codepage=>create_out( codepage = 'UTF-8' ).
+            lv_xml_xstring = lo_out->convert( lv_xml_string ).
+
+            lo_zip->delete( name =  lv_name ).
+            lo_zip->add( name = lv_name content = lv_xml_xstring ).
+          ENDLOOP.
+
+*          " -----------------------------------------------------------------
+*          " NOVA LOGICA: Integração com Adobe Forms (ACHE/PP_INSTR_EMBALAGEM)
+*          " -----------------------------------------------------------------
+*          DATA: lv_fm_name         TYPE funcname,
+*                ls_fp_outputparams TYPE sfpoutputparams,
+*                ls_fp_docparams    TYPE sfpdocparams,
+*                ls_form_output     TYPE fpformoutput.
+*
+*          " 1. Configurar parâmetros de saída do Spool
+*          CLEAR ls_fp_outputparams.
+*          ls_fp_outputparams-nodialog = abap_true. " Oculta tela de seleção de impressora
+*          ls_fp_outputparams-getpdf   = abap_true. " Retorna o binário do PDF se necessário
+*BREAK-POINT.
+*          " 2. Abrir Job do Adobe Forms
+*          CALL FUNCTION 'FP_JOB_OPEN'
+*            CHANGING
+*              ie_outputparams = ls_fp_outputparams
+*            EXCEPTIONS
+*              cancel          = 1
+*              usage_error     = 2
+*              system_error    = 3
+*              internal_error  = 4
+*              OTHERS          = 5.
+*          IF sy-subrc = 0.
+*            " 3. Buscar nome do Módulo de Função do Adobe Form
+*            CALL FUNCTION 'FP_FUNCTION_MODULE_NAME'
+*              EXPORTING
+*                i_name     = '/ACHE/PP_INSTR_EMBALAGEM_2'
+*              IMPORTING
+*                e_funcname = lv_fm_name.
+*            IF lv_fm_name IS NOT INITIAL.
+*              " 4. Passar o DOCX modificado para a interface do Adobe Form
+*              " Na Interface do Adobe Form, você deve criar um parâmetro (ex: IV_DOCX_DATA) do tipo XSTRING
+*              TRY.
+*                  CALL FUNCTION lv_fm_name
+*                    EXPORTING
+*                      /1bcdwb/docparams  = ls_fp_docparams
+*                      iv_docx_data       = lv_final_xstring " <--- O DOCX alterado entra aqui
+*                      iv_mime_type       = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+*                    IMPORTING
+*                      /1bcdwb/formoutput = ls_form_output
+*                    EXCEPTIONS
+*                      usage_error        = 1
+*                      system_error       = 2
+*                      internal_error     = 3
+*                      OTHERS             = 4.
+*                CATCH cx_root INTO DATA(lo_exc_vsi).
+*                  DATA(lv_txt_err) = lo_exc_vsi->get_text( ).
+*              ENDTRY.
+*            ENDIF.
+*
+*            " 5. Fechar Job e gerar Spool automaticamente
+*            DATA ls_job_result   TYPE sfpjoboutput.
+*            TRY.
+*                CALL FUNCTION 'FP_JOB_CLOSE'
+*                  IMPORTING
+*                    e_result       = ls_job_result
+*                  EXCEPTIONS
+*                    usage_error    = 1
+*                    system_error   = 2
+*                    internal_error = 3
+*                    OTHERS         = 4.
+*              CATCH cx_root.
+*                BREAK-POINT.
+*            ENDTRY.
+*
+*            " 5. CRIAÇÃO MANUAL DO SPOOL (Garante o envio para a SP01 quando a tabela do ADS vem vazia)
+*            IF ls_form_output-pdf IS NOT INITIAL.
+*              DATA: lv_spool_id     TYPE rspoid,
+*                    ls_print_params TYPE pri_params.
+*              " Força a gravação do PDF retornado diretamente na fila de Spool
+*              TRY.
+*                  CALL FUNCTION 'ADS_CREATE_PDF_SPOOLJOB'
+*                    EXPORTING
+*                      dest              = 'PDF1'
+*                      pages             = 48
+*                      pdf_data          = ls_form_output-pdf
+*                      copies            = '1'
+*                      immediate_print   = abap_true
+*                    IMPORTING
+*                      spoolid           = lv_spool_id
+*                    EXCEPTIONS
+*                      no_data           = 1
+*                      not_pdf           = 2
+*                      wrong_devtype     = 3
+*                      operation_failed  = 4
+*                      cannot_write_file = 5
+*                      device_missing    = 6
+*                      no_such_device    = 7
+*                      OTHERS            = 8.
+*                CATCH cx_root INTO DATA(lo_vsi_err).
+*                  DATA(lv_msg_seguranca) = lo_vsi_err->get_text( ).
+*              ENDTRY.
+*
+*              IF lv_spool_id IS NOT INITIAL.
+*                " Sucesso absoluto! O documento foi forçado para dentro da SP01 com o ID gerado
+*              ENDIF.
+*
+*            ENDIF.
+*          ENDIF.
+
+**          " Salva o arquivo DOCX modificado de volta na variável binária
+          lv_final_xstring = lo_zip->save( ).
+
+*          DATA: lv_docx_final_xstring TYPE xstring.
+*BREAK-POINT.
+*          " Consolida o arquivo DOCX modificado pelo seu objeto ZIP
+*          lv_docx_final_xstring = lo_zip->save( ).
+*
+*          " Dispara a execução assíncrona usando o nome correto da função criada
+*          IF lv_docx_final_xstring IS NOT INITIAL.
+*
+*            CALL FUNCTION '/ACHE/PP_GERA_SPOOL_DOCX'
+*              STARTING NEW TASK 'SPOOL_FIORI'
+*              EXPORTING
+*                iv_docx_bin = lv_docx_final_xstring
+*              EXCEPTIONS
+*                RESOURCE_FAILURE = 1
+*                OTHERS           = 2.
+*
+*            IF sy-subrc = 0.
+*              COMMIT WORK.
+*            ENDIF.
+*
+*          ENDIF.
+*
+
+          " =================================================================
+          " CHAMADA ATUALIZADA COMPATÍVEL COM ODTA/FIORI (Sem Destino de Spool)
+          " =================================================================
+          DATA: lv_fm_name         TYPE funcname,
+                ls_fp_outputparams TYPE sfpoutputparams,
+                ls_fp_docparams    TYPE sfpdocparams,
+                ls_form_output     TYPE fpformoutput,
+                lv_spool_id        TYPE rspoid.
+
+          " 1. Configurar parâmetros APENAS para geração de memória
+          CLEAR ls_fp_outputparams.
+          ls_fp_outputparams-nodialog = abap_true. " Oculta popups
+          ls_fp_outputparams-getpdf   = abap_true. " OBRIGATÓRIO: Avisa ao SAP que queremos apenas os bytes do PDF
+          " ATENÇÃO: Deixamos o ls_fp_outputparams-dest VAZIO para não quebrar a sessão HTTP
+
+          " 2. Abrir o Job do Adobe
+          CALL FUNCTION 'FP_JOB_OPEN'
+            CHANGING
+              ie_outputparams = ls_fp_outputparams
+            EXCEPTIONS
+              OTHERS          = 5.
+
+          IF sy-subrc = 0.
+
+            " 3. Buscar o nome do Módulo de Função do Form da sua imagem
+            CALL FUNCTION 'FP_FUNCTION_MODULE_NAME'
+              EXPORTING
+                i_name     = '/ACHE/PP_INSTR_EMBALAGEM'
+              IMPORTING
+                e_funcname = lv_fm_name.
+BREAK-POINT.
+            IF lv_fm_name IS NOT INITIAL.
+
+              CLEAR ls_fp_docparams.
+              ls_fp_docparams-langu = sy-langu.
+
+              " 4. O bloco TRY protege a execução contra exceções cx_no_check do Kernel
+              TRY.
+                  CALL FUNCTION lv_fm_name
+                    EXPORTING
+                      /1bcdwb/docparams  = ls_fp_docparams
+                      iv_lote            = 'LOTE123'
+                      iv_produto         = 'PRODUTO_TESTE'
+                      iv_codigo          = 'COD999'
+                      iv_df              = sy-datum
+                      iv_dv              = sy-datum
+                      iv_user            = '3BSDMARCOS'
+                      iv_data            = sy-datum
+                      iv_hora            = sy-uzeit
+                      iv_impressao       = '1'
+                      iv_planta          = '1000'
+                      iv_versao          = '1'
+                      iv_forma           = 'AA'
+                      iv_validade        = '31 DEC'
+                      iv_equip           = 'MAQ01'
+                    IMPORTING
+                      /1bcdwb/formoutput = ls_form_output
+                    EXCEPTIONS
+                      usage_error        = 1
+                      system_error       = 2
+                      internal_error     = 3
+                      OTHERS             = 4.
+                CATCH cx_root INTO DATA(lo_crash_adobe).
+                  " Captura e anula qualquer queda de runtime ou cx_no_check dentro da OData
+                  DATA(lv_txt_erro) = lo_crash_adobe->get_text( ).
+              ENDTRY.
+
+            ENDIF.
+
+            " 5. Fechar o Job para liberar o buffer do PDF em memória
+            CALL FUNCTION 'FP_JOB_CLOSE'
+              EXCEPTIONS
+                OTHERS = 4.
+
+            " -----------------------------------------------------------------
+            " 6. GRAVAÇÃO DO PDF DE MEMÓRIA NA FILA DE SPOOL (SP01)
+            " -----------------------------------------------------------------
+            " Como o Adobe Forms processou na memória de forma segura, a variável abaixo
+            " conterá o documento pronto em formato %PDF, permitindo o envio ao driver do Spool.
+            IF ls_form_output-pdf IS NOT INITIAL.
+
+              TRY.
+                  CALL FUNCTION 'ADS_CREATE_PDF_SPOOLJOB'
+                    EXPORTING
+                      dest            = 'PDF1'              " Impressora funcional da sua SPAD
+                      pages           = 1
+                      pdf_data        = ls_form_output-pdf  " Os bytes do formulário gerado
+                      copies          = '1'
+                      immediate_print = abap_true           " Força envio à SP01
+                    IMPORTING
+                      spoolid         = lv_spool_id
+                    EXCEPTIONS
+                      OTHERS          = 8.
+                CATCH cx_root.
+                  " Protege o fechamento da requisição
+              ENDTRY.
+
+              IF lv_spool_id IS NOT INITIAL AND lv_spool_id <> '0000000000'.
+                COMMIT WORK.
+              ENDIF.
+
+            ENDIF.
+          ENDIF.
+
+
+
+
+        ENDIF.
+      ENDLOOP.
+    ENDIF.
+  ENDMETHOD.

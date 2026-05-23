@@ -1,0 +1,25 @@
+@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'Value Help /ACHE/PPCDS_0003'
+@Metadata.ignorePropagatedAnnotations: true
+@Search.searchable: true
+define view entity /ACHE/PPCDS_0003 as select from /ACHE/PPCDS_0001
+{
+ 
+   @Search.defaultSearchElement: true
+      @UI.lineItem: [{ position:10  }]
+  key NumOrdem,
+  @UI.hidden: true
+  key NumOrdemItem,
+  @UI.hidden: true
+  key NumItem,
+      @Search.defaultSearchElement: true  
+      @UI.lineItem: [{ position:20  }]
+      CentroProd,
+      @Search.defaultSearchElement: true
+      @UI.lineItem: [{ position:30  }]
+      Lote,
+      @UI.lineItem: [{ position:40  }]
+      Documento
+      
+    
+}

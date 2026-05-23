@@ -1,0 +1,19 @@
+// Ajuste ATC CleanCore - 3BSDMARCOS - 30/04/2026 - Inicio
+//managed implementation in class /ache/bp_ppcds_0004 unique;
+unmanaged implementation in class /ache/bp_ppcds_0004 unique;
+// Ajuste ATC CleanCore - 3BSDMARCOS - 30/04/2026 - Fim
+strict ( 2 );
+
+define behavior for /ACHE/PPCDS_0004 alias _Relatorio_2
+// Ajuste ATC CleanCore - 3BSDMARCOS - 30/04/2026 - Inicio
+//persistent table afko
+// Ajuste ATC CleanCore - 3BSDMARCOS - 30/04/2026 - Fim
+lock master
+authorization master ( instance )
+
+{
+  action ( features : instance ) Imprimir result [1] $self;
+  action ( features : instance ) Visualizar result [1] $self;
+
+  field ( readonly ) NumOrdem, NumOrdemItem, NumItem;
+}

@@ -1,0 +1,64 @@
+  method MTD_BUSCA_LISTA_TECNICA.
+
+
+    DATA:
+    lv_capid  TYPE tc04-capid,
+    lv_gltrs  TYPE caufv-gltrs,
+    lv_matnr  TYPE afpo-matnr,
+    lv_stlal  TYPE caufv-stlal,
+    lv_werks  TYPE caufv-werks,
+    ##NEEDED
+    ls_topmat TYPE cstmat,
+    ##NEEDED
+    lv_dstst  TYPE csdata-xfeld,
+    lt_matcat TYPE TABLE OF cscmat.
+
+  CLEAR: lv_capid, lv_gltrs, lv_matnr, lv_stlal, lv_werks.
+  lv_capid  = i_capid.
+  lv_gltrs  = i_gltrs.
+  lv_matnr  = i_matnr.
+  lv_stlal  = i_stlal.
+  lv_werks  = i_werks.
+
+  IF lv_capid IS INITIAL
+  OR lv_gltrs IS INITIAL
+  OR lv_matnr IS INITIAL
+  OR lv_stlal IS INITIAL
+  OR lv_werks IS INITIAL.
+    EXIT.
+  ELSE.
+* Busca lista técnica
+    CALL FUNCTION 'CS_BOM_EXPL_MAT_V2'
+      EXPORTING
+        capid                 = lv_capid
+        datuv                 = lv_gltrs
+        mtnrv                 = lv_matnr
+        stlal                 = lv_stlal
+        werks                 = lv_werks
+      IMPORTING
+        topmat                = ls_topmat
+        dstst                 = lv_dstst
+      TABLES
+        stb                   = e_stpox
+        matcat                = lt_matcat
+      EXCEPTIONS ##FM_SUBRC_OK
+        alt_not_found         = 1
+        call_invalid          = 2
+        material_not_found    = 3
+        missing_authorization = 4
+        no_bom_found          = 5
+        no_plant_data         = 6
+        no_suitable_bom_found = 7
+        conversion_error      = 8
+        OTHERS                = 9.
+##NEEDED
+    IF e_stpox[] IS NOT INITIAL.
+
+    ENDIF.
+
+  ENDIF.
+
+
+
+
+  endmethod.

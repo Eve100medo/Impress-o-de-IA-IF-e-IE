@@ -1,0 +1,197 @@
+@AccessControl.authorizationCheck: #NOT_REQUIRED
+@EndUserText.label: 'Cds Principal /ACHE/PPCDS_0001'
+@Metadata.ignorePropagatedAnnotations: true
+/*+[hideWarning] { "IDS" : [ "CARDINALITY_CHECK" ]  } */
+define root view entity /ACHE/PPCDS_0001
+  as select distinct from afko                      as _Ordem
+
+    inner join            aufk                      as _Base     on _Ordem.aufnr = _Base.aufnr
+
+    left outer join       /ACHE/Z01_RELAT_IMPRESSAO as _BO       on _Ordem.aufnr = _BO.AUFNR
+
+    left outer join       afpo                      as _Item     on _Ordem.aufnr = _Item.aufnr
+
+    left outer join       makt                      as _Material on _Item.matnr = _Material.matnr
+
+    left outer join       mcha                      as _Lote     on  _Lote.matnr = _Item.matnr
+                                                                 and _Lote.werks = _Item.dwerk
+                                                                 and _Lote.charg = _Item.charg
+                                                                 
+                                                                 
+//  left outer join   i_batch as _i_batch  on  _i_batch.MATERIAL =  _Ordem.PLNBEZ                                                              
+
+association [1] to I_Batch as _i_batch on  _i_batch.Material =  _Ordem.plnbez
+  //association [1..1] to /ACHE/Z01_RELAT_IMPRESSAO as _BO                   on _BO.AUFNR = _Ordem.aufnr
+
+association [0..1] to I_ManufacturingOrder as _I_MANUFACTURINGORDER on _Ordem.aufnr = _I_MANUFACTURINGORDER.ManufacturingOrder
+ 
+  association [0..1] to I_MfgOrderWithStatus as _I_MfgOrderWithStatus on _Ordem.aufnr = _I_MfgOrderWithStatus.ManufacturingOrder
+
+{
+
+
+
+
+
+
+  key _Ordem.aufnr                             as NumOrdem,
+
+
+  key _Item.aufnr                              as NumOrdemItem,
+
+
+  key _Item.posnr                              as NumItem,
+  
+//  key  _i_batch.Plant as Plant,
+ key  _i_batch.Material as Matnr,
+// key  _i_batch.Batch as Batch,
+key _I_MfgOrderWithStatus.ManufacturingOrder as Ordem,
+
+_I_MANUFACTURINGORDER.ManufacturingOrderCategory as Ordemdepro,
+// 
+max(_i_batch.ManufactureDate) as  Datadefabri,
+max(_i_batch.ShelfLifeExpirationDate) as Datadeven,
+
+
+//  key _Lote.matnr as Matnr,
+//  key _Lote.werks as Werks ,
+//  key _Lote.charg as Charg,
+
+
+
+
+            _Ordem. plauf                      as DataExplosao,
+
+     max(_I_MfgOrderWithStatus.BOMExplosionDate)   as DataExplosao_2,
+     
+      cast( '' as abap.char(25) )              as Documento,
+
+      cast( '' as abap.char(3) )               as TipoDoc,
+
+      cast( '' as abap.char(3) )               as DocParcial,
+
+
+      cast( '' as abap.char(2) )               as StatusDoc,
+
+
+      cast( '' as abap.char(2) )               as VersaoDoc,
+
+      _Ordem.stlal                             as Alternativa,
+
+
+      _Item.dwerk                              as CentroProd,
+
+
+//        _Lote.hsdat                        as DataProd,
+
+      max(_I_MfgOrderWithStatus.BOMExplosionDate)   as DataProd,
+
+
+      _Lote.vfdat                              as DataVal,
+
+
+      _Item.matnr                              as Material,
+
+
+//      _Item.charg                              as Lote,
+
+      ltrim( _Item.charg, '0') as Lote,  
+
+      _Material.maktx                          as DescMat,
+
+
+      _Ordem.plnnr                             as Grupo,
+
+
+      cast(_Ordem.stlnr as abap.char(8))       as BOM,
+
+
+      case _I_MfgOrderWithStatus.OrderIsReleased
+      when 'X' then 3
+      else 1
+      end                                      as Criticidade,
+
+
+      case _I_MfgOrderWithStatus.OrderIsReleased
+      when 'X' then cast( 'Liberado' as abap.char (15) )
+      else cast( 'Não Liberado' as abap.char (15) )
+      end                                      as DescricStatus,
+
+
+      case
+      when _Ordem.aufnr  is not initial then 3
+      else 1
+      end                                      as CriticidadeOrdem,
+
+
+      case
+      when _Ordem.aufnr  is not initial then cast( 'Associado' as abap.char (15) )
+      else cast( 'Não Associado' as abap.char (15) )
+      end                                      as DescricStatusOrdem,
+
+
+      case
+      when _Ordem.stlnr is not initial then 3
+      else 1
+      end                                      as CriticidadeOListTec,
+
+
+      case
+      when _Ordem.stlnr is not initial  then cast( 'OK' as abap.char (15) )
+      else cast( 'Erro' as abap.char (15) )
+      end                                      as DescricStatusListTec,
+
+      @UI.lineItem: [{ position: 170, label: 'Dt. Ultim. Impress.' }]
+
+
+      max(_BO.DATUM)                           as Dt_Ult_Impress,
+
+
+
+      max( _BO.UNAME)                          as Usuario,
+
+      @UI.lineItem: [{ position: 190, label: 'Quant. Impress.' }]
+
+      count( distinct _BO.Z_NRO_IMP )          as Quant_Impress,
+      @UI.lineItem: [{ position: 200, label: 'Mensagem' }]
+
+      case _I_MfgOrderWithStatus.OrderIsReleased
+      when 'X' then cast( 'Ordem liberada' as abap.char (25) )
+      else   cast( 'Ordem não liberada' as abap.char (25) )
+      end                                      as Mensagem,
+
+      max( _BO.Motivo)                         as Motivo
+
+}
+
+
+group by
+  _BO.AUFNR,
+//  _I_MfgOrderWithStatus.OrderIsReleased,
+//  _I_MfgOrderWithStatus.BOMExplosionDate,
+  _I_MfgOrderWithStatus.ManufacturingOrder,
+  _Ordem.stlnr,
+  _Ordem.aufnr,
+  _I_MfgOrderWithStatus.OrderIsReleased,
+  _Ordem.plnnr,
+  _Material.maktx,
+  _Item.charg,
+  _Item.matnr,
+  _Lote.vfdat,
+//  _Lote.matnr,
+//  _Lote.werks,
+//  _Lote.charg,
+   _Lote.hsdat,
+  _Item.dwerk,
+  _Ordem.stlal,
+    _Ordem.plauf,
+  _Item.posnr,
+  _Item.aufnr,
+  _Ordem.aufnr,
+//  _i_batch.ShelfLifeExpirationDate,
+//  _i_batch.ManufactureDate,
+//  _i_batch.Plant,
+  _i_batch.Material,
+  _I_MANUFACTURINGORDER.ManufacturingOrderCategory
+//  _i_batch.Batch
+  

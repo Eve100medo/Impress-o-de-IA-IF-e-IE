@@ -1,0 +1,83 @@
+  method MTD_VERFICA_PERMISSAO.
+
+    DATA:
+    lv_object TYPE  ust12-objct VALUE 'Z_DMS_PRT',
+    lv_field1 TYPE  char10 VALUE 'ACTVT',
+    lv_value1 TYPE  ust12-von.
+
+**Validar Objeto Z_DMS_PRT com ACTVT = 04 'Imprimir).
+**Validar Objeto Z_DMS_PRT com ACTVT = 84 'Reimprimir).
+**Validar Objeto Z_DMS_PRT com ACTVT = 99 'Reimprimir).
+
+*** Ajusta ATC - 3BSDMARCOS - SD1K901926 - 02.05.2026 - Inicio
+*  CALL FUNCTION 'AUTHORITY_CHECK'
+*    EXPORTING
+*      object              = lv_object
+*      field1              = lv_field1
+*      value1              = lv_value1
+*    EXCEPTIONS ##FM_SUBRC_OK
+*      user_dont_exist     = 1
+*      user_is_authorized  = 2
+*      user_not_authorized = 3
+*      user_is_locked      = 4
+*      OTHERS              = 5.
+
+  AUTHORITY-CHECK OBJECT lv_object
+    ID lv_field1 FIELD lv_value1.
+*** Ajusta ATC - 3BSDMARCOS - SD1K901926 - 02.05.2026 - Fim
+  e_subrc = sy-subrc.
+##USER_OK
+
+  IF     e_subrc = '1'.
+  ELSEIF e_subrc = '2'.
+
+    CALL METHOD me->mtd_busca_texto_mensagem
+      EXPORTING
+        i_msgid   = '/ACHE/PP_OP'
+        i_msgnr   = '021'
+        i_msgv1   = space
+        i_msgv2   = space
+        i_msgv3   = space
+        i_msgv4   = space
+     IMPORTING
+*        e_subrc   =
+        e_message = e_message
+        .
+
+
+  ELSEIF e_subrc = '3'.
+
+    IF i_value1     = '04'.
+
+         CALL METHOD me->mtd_busca_texto_mensagem
+      EXPORTING
+        i_msgid   = '/ACHE/PP_OP'
+        i_msgnr   = '023'
+        i_msgv1   = space
+        i_msgv2   = space
+        i_msgv3   = space
+        i_msgv4   = space
+     IMPORTING
+        e_message = e_message
+        .
+
+    ELSEIF i_value1 = '84' OR i_value1 = '99'.
+
+         CALL METHOD me->mtd_busca_texto_mensagem
+      EXPORTING
+        i_msgid   = '/ACHE/PP_OP'
+        i_msgnr   = '024'
+        i_msgv1   = space
+        i_msgv2   = space
+        i_msgv3   = space
+        i_msgv4   = space
+     IMPORTING
+        e_message = e_message
+        .
+
+    ENDIF.
+endif.
+
+
+
+  endmethod.

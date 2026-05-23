@@ -1,0 +1,9 @@
+projection;
+strict ( 2 );
+
+define behavior for /ACHE/PPCDS_0005 //alias <alias_name>
+{
+
+  use action Imprimir;
+  use action Visualizar;
+}

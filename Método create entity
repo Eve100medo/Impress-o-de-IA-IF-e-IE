@@ -1,0 +1,377 @@
+  METHOD impressaoiaieifs_create_entity.
+
+
+
+DATA: ls_request_input_data TYPE /ache/cl_gw_ppg_impres_mpc=>ts_impressaoiaieif,
+      ls_pps004            TYPE /ache/pps004,
+      ls_relatorio_bo      TYPE TABLE FOR CREATE zi_relatorio_bo,
+          ls_relatorio_bo2      TYPE TABLE FOR CREATE zi_relatorio_bo,
+          lv_nr_range_nr        TYPE inri-nrrangenr VALUE '01',
+          lv_object             TYPE inri-object VALUE 'Z_DMS_PRT',
+          lv_number             TYPE char10,
+          lv_object_p           TYPE ust12-objct VALUE 'Z_REST_SOC',
+          lv_field1             TYPE char10 VALUE 'ACTVT',
+          lv_value1             TYPE ust12-von,
+          lc_capid              TYPE tc04-capid VALUE 'PI01',
+          lv_gltrs              TYPE sy-datum,
+          lv_message            TYPE char255,
+          lv_ucomm              TYPE sy-ucomm VALUE 'VIEW',
+          ls_calc_prodorder     TYPE  /ache/ppcds_0001,
+          lv_subrc              TYPE sy-subrc,
+          lt_stpox              TYPE    roij_stpox_t,
+          ls_tabela_tmp         TYPE /ache/pps002,
+          lt_pps003             TYPE TABLE OF /ache/pps003,
+          lv_xstring            TYPE xstring,
+          ev_base04             TYPE string,
+          lv_lines              TYPE i,
+          lcl_iaifie_paralle    TYPE REF TO /ache/clpp_impr_iaifie_paralle,
+          lv_nuordem            TYPE char50,
+
+
+          lv_numordem           TYPE  /ache/ppcds_0002-numordem,
+          lv_numordemitem       TYPE  /ache/ppcds_0002-numordemitem,
+          lv_numitem            TYPE  /ache/ppcds_0002-numitem,
+          lv_motivo             TYPE  /ache/ppcds_0002-motivo,
+          ls_prodorder         TYPE /ache/ppcds_0002,
+          ls_prodorder_0005    TYPE /ache/ppcds_0005.
+          DATA: lv_operacao TYPE /ache/pps004-lv_operacao.
+
+
+
+
+    io_data_provider->read_entry_data( IMPORTING es_data = ls_request_input_data ).
+
+
+    io_data_provider->read_entry_data(
+      IMPORTING
+        es_data = ls_request_input_data ).
+
+    lv_operacao = ls_request_input_data-lv_operacao.
+    TRANSLATE lv_operacao TO UPPER CASE.
+
+
+    lv_numordem = ls_request_input_data-numordem.
+    lv_numordemitem = ls_request_input_data-numordemitem.
+    lv_numitem = ls_request_input_data-numitem.
+    lv_motivo  = ls_request_input_data-motivo.
+
+    UNPACK lv_numordem     TO lv_numordem.
+    UNPACK lv_numordemitem TO lv_numordemitem.
+    UNPACK lv_numitem      TO lv_numitem.
+
+
+
+*    SELECT SINGLE *
+*     FROM /ache/ppcds_0002 INTO @DATA(ls_prodorder)
+*      WHERE numordem     = @lv_numordem
+*        AND numordemitem = @lv_numordemitem
+*        AND numitem      = @lv_numitem.
+
+" >>> PATCH INÍCIO
+CLEAR: ls_prodorder, ls_prodorder_0005.
+
+" 1. Prioriza a CDS atual consumida pela aplicação
+SELECT SINGLE *
+  FROM /ache/ppcds_0005
+  INTO @ls_prodorder_0005
+  WHERE numordem = @lv_numordem.
+
+IF sy-subrc = 0.
+
+  " Move os campos compatíveis
+  MOVE-CORRESPONDING ls_prodorder_0005 TO ls_prodorder.
+
+  " Garante DataExplosao
+  IF ls_prodorder-dataexplosao IS INITIAL.
+    IF ls_prodorder_0005-dataexplosao IS NOT INITIAL.
+      ls_prodorder-dataexplosao = ls_prodorder_0005-dataexplosao.
+    ELSEIF ls_prodorder_0005-dataexplosao_2 IS NOT INITIAL.
+      ls_prodorder-dataexplosao = ls_prodorder_0005-dataexplosao_2.
+    ELSE.
+      ls_prodorder-dataexplosao = sy-datum.
+    ENDIF.
+  ENDIF.
+
+  " Recalcula manualmente os campos virtuais da 0005
+  DATA(lo_calc_doc) = NEW /ache/clpp_calculo_doc( ).
+
+  lo_calc_doc->busca_lista_tecnica(
+    EXPORTING
+      iv_capid = 'PI01'
+      iv_gltrs = ls_prodorder-dataexplosao
+      iv_matnr = ls_prodorder-material
+      iv_stlal = ls_prodorder-alternativa
+      iv_werks = ls_prodorder-centroprod
+    IMPORTING
+      ev_doknr = ls_prodorder-documento
+      ev_dokvr = ls_prodorder-versaodoc
+      ev_stabk = ls_prodorder-statusdoc
+      ev_dokar = ls_prodorder-tipodoc
+      ev_doktl = ls_prodorder-docparcial ).
+
+ELSE.
+
+  " 2. Fallback legado para compatibilidade
+  SELECT SINGLE *
+    FROM /ache/ppcds_0002
+    INTO @ls_prodorder
+    WHERE numordem     = @lv_numordem
+      AND numordemitem = @lv_numordemitem
+      AND numitem      = @lv_numitem.
+
+ENDIF.
+" >>> PATCH FIM
+
+
+
+    CREATE OBJECT lcl_iaifie_paralle.
+
+    IF ls_prodorder IS INITIAL.
+
+      lcl_iaifie_paralle->mtd_busca_texto_mensagem(
+        EXPORTING
+          i_msgid   = '/ACHE/PP_OP'
+          i_msgnr   = '018'
+          i_msgv1   = space
+          i_msgv2   = space
+          i_msgv3   = space
+          i_msgv4   = space
+        IMPORTING
+          e_message = lv_message ).
+
+      ls_request_input_data-mensagem = lv_message.
+
+      MOVE-CORRESPONDING ls_request_input_data TO er_entity.
+
+      RETURN.
+      EXIT.
+
+    ENDIF.
+
+    SELECT SINGLE *
+     FROM /ache/z01_relat_impressao
+      INTO @DATA(lt_cbo)
+     WHERE aufnr   = @ls_prodorder-numordem
+       AND dokar   = @ls_prodorder-tipodoc
+       AND doknr   = @ls_prodorder-documento
+       AND dokvr   = @ls_prodorder-versaodoc
+       AND doktl_d = @ls_prodorder-docparcial
+       AND werk_d  = @ls_prodorder-centroprod
+       AND matnr   = @ls_prodorder-material
+       AND charg_d = @ls_prodorder-lote
+
+     .
+    IF sy-subrc = '0'.
+      lv_value1 = '84'.
+    ELSE.
+      lv_value1 = '04'.
+    ENDIF.
+
+
+    IF lv_gltrs IS INITIAL.
+      lv_gltrs = sy-datum.
+    ENDIF.
+
+    lcl_iaifie_paralle->mtd_verfica_permissao(
+     EXPORTING
+       i_value1  = lv_value1
+     IMPORTING
+       e_subrc   = lv_subrc
+       e_message = lv_message
+       ).
+
+    lv_subrc = '2'.
+*      user_is_authorized  = 2
+    IF lv_subrc = '2'.
+
+      MOVE-CORRESPONDING ls_prodorder TO ls_calc_prodorder.
+
+      CLEAR: lv_ucomm,  lv_message, lv_gltrs.
+
+        IF ls_prodorder-dataexplosao IS INITIAL.
+          ls_prodorder-dataexplosao = sy-datum.
+        ENDIF.
+
+        lv_gltrs = ls_prodorder-dataexplosao.
+
+
+*              ).
+      lcl_iaifie_paralle->mtd_busca_lista_tecnica(
+        EXPORTING
+          i_capid = lc_capid
+          i_gltrs = lv_gltrs
+          i_matnr = ls_prodorder-material
+          i_stlal = ls_prodorder-alternativa
+          i_werks = ls_prodorder-centroprod
+        IMPORTING
+          e_stpox = lt_stpox
+          ).
+
+      DELETE lt_stpox  WHERE objty <> '3'." OR postp <> 'D'.
+
+      READ TABLE lt_stpox ASSIGNING FIELD-SYMBOL(<fs_stpox>) INDEX 1.
+
+        IF sy-subrc = 0.
+          ls_prodorder-documento  = <fs_stpox>-doknr.
+          ls_prodorder-versaodoc  = <fs_stpox>-dokvr.
+          ls_prodorder-statusdoc  = <fs_stpox>-stabk.
+          ls_prodorder-tipodoc    = <fs_stpox>-dokar.
+          ls_prodorder-docparcial = <fs_stpox>-doktl.
+        ENDIF.
+
+      MOVE-CORRESPONDING ls_prodorder TO ls_tabela_tmp.
+
+      lcl_iaifie_paralle->mtd_busca_de_ordens(
+        IMPORTING
+          e_subrc   = lv_subrc
+          e_message = lv_message
+          e_pps003  = lt_pps003
+        CHANGING
+          c_tabela  =  ls_tabela_tmp
+          ).
+
+      IF lv_subrc = '0'.
+
+        lcl_iaifie_paralle->mtd_derivacao(
+          EXPORTING
+            i_pps003  = lt_pps003
+         IMPORTING
+            e_subrc   =  lv_subrc
+           e_message =   lv_message
+          CHANGING
+            c_tabela  =  ls_tabela_tmp
+            ).
+
+        IF lv_subrc = '0'.
+
+          READ TABLE lt_stpox ASSIGNING <fs_stpox> INDEX 1.
+          IF sy-subrc = 0.
+
+
+            IF lv_operacao = 'IMPRIMIR'.
+              lcl_iaifie_paralle->mtd_leia_prox_intervalo(
+                IMPORTING
+                  e_number = lv_number ).
+            ENDIF.
+
+
+
+        lcl_iaifie_paralle->mtd_convert_arqu_xstring(
+          EXPORTING
+            i_dokar   = <fs_stpox>-dokar
+            i_doknr   = <fs_stpox>-doknr
+            i_dokvr   = <fs_stpox>-dokvr
+            i_doktl   = <fs_stpox>-doktl
+            i_nro_imp = lv_number
+          IMPORTING
+            e_subrc     = lv_subrc
+            e_message   = lv_message
+            e_xstring   = lv_xstring
+            e_base64    = ls_request_input_data-lv_base64
+            e_filename  = ls_request_input_data-lv_filename
+            e_extension = ls_request_input_data-lv_extension
+          CHANGING
+            c_tabela = ls_prodorder ).
+
+          ELSE.
+
+            lv_ucomm = sy-subrc.
+            lv_nuordem  =  ls_prodorder-numordem.
+
+            lcl_iaifie_paralle->mtd_leia_texto_mensagem(
+              EXPORTING
+                i_msgid   = '/ACHE/PP_OP'
+                i_msgnr   = '027'
+                i_msgv1   = lv_nuordem
+                i_msgv2   = space
+                i_msgv3   = space
+                i_msgv4   = space
+              IMPORTING
+                e_message =   lv_message
+               ) .
+
+
+          ENDIF.
+        ENDIF.
+
+        IF lv_subrc = 0.
+
+          IF lv_operacao = 'VISUALIZAR' OR lv_operacao IS INITIAL.
+            lv_message = 'Pré-visualização gerada com sucesso'.
+
+          ELSEIF lv_operacao = 'IMPRIMIR'.
+            lv_message = 'Documento preparado para impressão'.
+
+            " mantém aqui o bloco existente:
+            " - mtd_leia_prox_intervalo (se ainda não chamou antes, não repetir)
+            " - create em zi_relatorio_bo
+            " - grava motivo / usuário / data / hora
+          ENDIF.
+
+        ENDIF.
+
+
+            IF ls_request_input_data-lv_base64 IS INITIAL.
+              IF lv_message IS INITIAL.
+                lv_message = 'Falha ao gerar arquivo para impressão'.
+              ENDIF.
+            ELSE.
+              lv_message = 'Documento Impresso com sucesso'.
+            ENDIF.
+
+
+
+
+          SELECT  *
+            FROM /ache/d224e56918
+            INTO TABLE @DATA(ls_ache)
+            WHERE aufnr  =  @ls_prodorder-numordem.
+
+          IF sy-subrc = 0.
+
+            REFRESH ls_relatorio_bo.
+            TRY.
+
+                APPEND VALUE #(
+                %cid = |CID_{ sy-tabix }|
+                sap_uuid = cl_system_uuid=>create_uuid_x16_static( )
+               aufnr     = ls_prodorder-numordem
+               dokar     = ls_prodorder-tipodoc
+               doknr     = ls_prodorder-documento
+               dokvr     = ls_prodorder-versaodoc
+               doktl_d   = ls_prodorder-docparcial
+               z_nro_imp =  lv_number
+               werk_d    = ls_prodorder-centroprod
+               matnr     = ls_prodorder-material
+               charg_d   = ls_prodorder-lote
+               datum     = sy-datum
+               uzeit     = sy-uzeit
+               uname     = sy-uname
+               motivo    = lv_motivo
+               boole_d   = ''
+               text100   = ''
+           ) TO  ls_relatorio_bo.
+              CATCH cx_uuid_error.
+                "handle exception
+            ENDTRY.
+
+            IF ls_relatorio_bo IS NOT INITIAL.
+              MODIFY ENTITIES OF zi_relatorio_bo
+              ENTITY zi_relatorio_bo
+              CREATE SET FIELDS WITH ls_relatorio_bo
+              MAPPED DATA(ls_mapped_cbo)
+              FAILED DATA(ls_failed_cbo)
+              REPORTED DATA(ls_reported_cbo).
+
+            ENDIF.
+          ENDIF.
+        ENDIF.
+
+      ENDIF.
+
+      ls_request_input_data-mensagem = lv_message.
+
+      MOVE-CORRESPONDING ls_request_input_data TO er_entity.
+    "ENDIF.
+
+  ENDMETHOD.

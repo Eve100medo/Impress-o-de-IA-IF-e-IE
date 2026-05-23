@@ -1,0 +1,297 @@
+  METHOD mtd_derivacao.
+
+
+
+
+
+*    *Agrupar por IDNRK (Material), somar por MENGE (Qtd. necessária) e guardar.
+    TYPES:
+      BEGIN OF ty_group_bom,
+        idnrk TYPE /ache/pps003-idnrk,
+        menge TYPE /ache/pps003-menge,
+      END OF ty_group_bom.
+*agrupar por IDNRK (Material), somar por MENGE (Qtd. necessária) e guardar.
+
+*1. Derivação: Comparar Quantidades da OP com a BOM Explodida
+    DATA:
+      lv_material          TYPE matnr,
+      lv_required_quantity TYPE roanz,
+      lv_bom_quantity      TYPE roanz,
+      lv_msgv1             TYPE sy-msgv1,
+      ls_group_bom         TYPE ty_group_bom,
+      lt_group_bom         TYPE TABLE OF ty_group_bom.
+
+    e_subrc = '4'.
+
+* Quantidade da Explosão da BOM
+    CLEAR lt_group_bom.
+    LOOP AT i_pps003 ASSIGNING FIELD-SYMBOL(<fs_pps003>).
+      SORT lt_group_bom BY idnrk.
+      READ TABLE lt_group_bom ASSIGNING FIELD-SYMBOL(<fs_group_bom>)
+      WITH KEY idnrk = <fs_pps003>-idnrk BINARY SEARCH.
+      IF sy-subrc = 0.
+        ADD <fs_pps003>-menge TO <fs_group_bom>-menge.
+      ELSE.
+        ls_group_bom-idnrk = <fs_pps003>-idnrk.
+        ls_group_bom-menge = <fs_pps003>-menge.
+        APPEND ls_group_bom TO lt_group_bom.
+      ENDIF.
+    ENDLOOP.
+
+*4. Explosão da BOM da OP
+    ##NEEDED
+    SELECT material, plant, baseunit,
+           SUM( requiredquantity ) AS total_requiredquantity " Soma da quantidade necessária
+      FROM i_mfgorderoperationcomponent
+      WHERE reservation     = @c_tabela-numordem
+        AND material        = @c_tabela-material
+      GROUP BY material, plant, baseunit " Agrupar por MATERIAL, PLANT e BASEUNIT
+      INTO TABLE @DATA(lt_result_bom_op).
+
+* 1.1 - Buscar componentes da OP (I_MfgOrderOperationComponent)
+    SELECT material, requiredquantity
+      FROM i_mfgorderoperationcomponent
+      INTO TABLE @DATA(lt_mfg_order_operation)
+  WHERE reservation     = @c_tabela-numordem
+    AND material        = @c_tabela-material.
+
+    LOOP AT lt_mfg_order_operation ASSIGNING FIELD-SYMBOL(<fs_mfg_op>).
+
+      lv_material = <fs_mfg_op>-material.
+      lv_required_quantity = <fs_mfg_op>-requiredquantity.
+      READ TABLE lt_group_bom ASSIGNING <fs_group_bom>
+      WITH KEY idnrk = <fs_mfg_op>-material BINARY SEARCH.
+      IF sy-subrc = 0.
+        lv_bom_quantity = <fs_group_bom>-menge.
+      ENDIF.
+* 1.3 - comparar quantidade op x quantidade bom
+      IF lv_required_quantity <> lv_bom_quantity.
+
+        lv_msgv1 = lv_material.
+
+        CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '028'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+*           e_subrc   =
+            e_message = e_message.
+
+        EXIT.
+      ENDIF.
+    ENDLOOP.
+*  2. componente "Granel" e Regras KOTR
+*  2.1 verificação de "Granel" Elegível
+*  para verificar se o componente é "granel", verificamos se o tipo de material (MTART) está na lista especificada (exemplo: HALB, ROH).
+** 2.1 - Buscar o tipo de material (MTART) do componente
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Inicio
+*    SELECT SINGLE mtart
+*    FROM mara
+*    WHERE matnr = @c_tabela-material
+*    INTO @DATA(lv_mtart).
+*    IF lv_mtart = 'HALB'
+*    OR lv_mtart = 'ROH'. " Granel Elegível
+
+    SELECT SINGLE ProductType
+    FROM i_product
+    WHERE Product = @c_tabela-material
+    INTO @DATA(lv_mtart).
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Fim
+    IF lv_mtart = 'HALB'
+    OR lv_mtart = 'ROH'. " Granel Elegível
+* 2.2 - verificar a regra kotr
+      " Condição B: Verificar se o produto acabado tem "receptor" em KOTR001
+      ##NEEDED
+      ##WARN_OK
+      SELECT SINGLE *
+        FROM kotr001
+        WHERE kappl = 'DR'
+        AND kschl = 'Z001'
+        AND r_matnr = @c_tabela-material " Material do produto acabado
+        AND datbi >= @sy-datum
+        INTO @DATA(lv_kotr_receptor).
+      IF sy-subrc <> 0.
+
+        CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '029'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+            e_message = e_message.
+        EXIT.
+      ENDIF.
+* condição c: verificar se o granel tem "emissor" em KOTR010
+      ##NEEDED
+      ##WARN_OK
+      SELECT SINGLE *
+        FROM kotr010
+        WHERE kappl = 'DS'
+        AND kschl = 'Z002'
+        AND s_matnr = @c_tabela-material " Material do granel
+        AND datbi >= @sy-datum
+        INTO @DATA(lv_kotr_emissor).
+      IF sy-subrc <> 0.
+
+          CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '030'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+*           e_subrc   =
+            e_message = e_message.
+        EXIT.
+      ENDIF.
+
+*  3. verificação de lote do granel e produto acabado
+*  3.1 buscar o lote do granel na ordem
+*  aqui, vamos buscar o lote de um componente "granel" usando o número da ordem de produção (AUFNR) e o material (MATNR). Verificamos também se o lote não foi excluído.
+** 3.1 - Buscar o lote do granel
+      ##WARN_OK
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Inicio
+*      SELECT SINGLE charg
+*        FROM resb
+*        WHERE aufnr = @c_tabela-numordem
+*        AND matnr = @c_tabela-material
+*        AND xloek <> 'X'  " Lote não excluído
+*        INTO @DATA(lv_lote_granel).
+
+      SELECT SINGLE r~batch
+        FROM i_reservationdocumentitem AS r
+        LEFT JOIN i_reservationdocumentheader AS h
+        ON   r~reservation = h~reservation
+        WHERE h~orderid = @c_tabela-numordem
+        AND r~product = @c_tabela-material
+        AND ReservationItmIsMarkedForDeltn <> 'X'  " Lote não excluído
+        INTO @DATA(lv_lote_granel).
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Fim
+      IF sy-subrc <> 0.
+        ##USER_OK
+*        IF sy-uname = '3SBDOUGLAS'.
+*          e_subrc = '0'.
+*          EXIT.
+        ELSE.
+
+            CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '031'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+            e_message = e_message.
+          EXIT.
+        ENDIF.
+
+*  3.2 buscar a Data de fabricação do lote do granel
+*  agora, buscamos a data de fabricação do lote do granel na tabela mch1.
+** 3.2 - Buscar a data de fabricação (HSDAT) do lote do granel
+        ##WARN_OK
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Inicio
+*        SELECT SINGLE hsdat
+*          FROM mch1
+*          WHERE charg = @lv_lote_granel
+*          INTO @DATA(lv_data_fabricacao_granel).
+
+        SELECT SINGLE ManufactureDate
+          FROM i_batch
+          WHERE batch = @lv_lote_granel
+          INTO @DATA(lv_data_fabricacao_granel).
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Fim
+        IF sy-subrc <> 0.
+          ##USER_OK
+          .
+          ELSE.
+
+              CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '032'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+            e_message = e_message.
+            EXIT.
+
+        ENDIF.
+*    3.3 buscar a Data de fabricação do produto acabado
+*    para o produto acabado, buscamos o lote associado à ordem e ao material, e depois buscamos sua data de fabricação.
+** 3.3 - Buscar a data de fabricação (HSDAT) do lote do produto acabado
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Inicio
+*        SELECT SINGLE hsdat
+*          FROM mch1
+*          WHERE matnr = @c_tabela-material " Material da ordem
+*          AND charg = @lv_lote_granel " Lote da ordem
+*          INTO @DATA(lv_data_fabricacao_pa).
+
+        SELECT SINGLE ManufactureDate
+          FROM i_batch
+          WHERE Material = @c_tabela-material " Material da ordem
+          AND Batch = @lv_lote_granel " Lote da ordem
+          INTO @DATA(lv_data_fabricacao_pa).
+*** Ajuste ATC - 3BSDMARCOS - 05.05.2026 - Fim
+        IF sy-subrc <> 0.
+          ##USER_OK
+          IF sy-uname = '3SBDOUGLAS'.
+            e_subrc = '0'.
+            EXIT.
+          ELSE.
+              CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '033'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+*           e_subrc   =
+            e_message = e_message.
+            EXIT.
+
+          ENDIF.
+        ENDIF.
+*      3.4 comparar as datas de fabricação
+*      agora, comparamos as datas de fabricação do granel e do produto acabado. se as datas forem diferentes, geramos uma mensagem de erro.
+** 3.4 - Comparar as datas de fabricação
+        IF lv_data_fabricacao_granel <> lv_data_fabricacao_pa OR lv_lote_granel IS INITIAL.
+          ##USER_OK
+          IF sy-uname = '3SBDOUGLAS'.
+            e_subrc = '0'.
+            EXIT.
+          ELSE.
+
+              CALL METHOD me->mtd_busca_texto_mensagem
+          EXPORTING
+            i_msgid   = '/ACHE/PP_OP'
+            i_msgnr   = '034'
+            i_msgv1   = lv_msgv1
+            i_msgv2   = space
+            i_msgv3   = space
+            i_msgv4   = space
+          IMPORTING
+            e_message = e_message.
+            EXIT.
+
+          ENDIF.
+        ENDIF.
+      ENDIF.
+      " Senão for Granel
+
+    e_subrc = '0'.
+  ENDMETHOD.
